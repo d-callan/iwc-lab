@@ -1,0 +1,16 @@
+version: 1.2
+workflows:
+  - name: postprocess
+    subclass: Galaxy
+    publish: true
+    primaryDescriptorPath: /logan-protein-postprocess.gxwf.yml
+    testParameterFiles:
+      - /logan-protein-postprocess.gxwf-tests.yml
+    authors:
+      - name: Danielle Callan
+  - name: discovery
+    subclass: Galaxy
+    publish: true
+    primaryDescriptorPath: /logan-protein-discovery.gxwf.yml
+    authors:
+      - name: Danielle Callan

@@ -1,0 +1,70 @@
+- doc: >
+    Filter, join, cluster, align, and domain-scan synthetic Logan Protein Search
+    outputs with two seed queries. Fixtures exercise every filter - a partial ORF
+    dropped at header parsing, a low-identity hit dropped by the MMseqs2 filter,
+    an mmseqs2-only row dropped by the inner join, and duplicate rows from both
+    queries hitting the same ORF.
+  job:
+    Query proteins:
+      class: File
+      path: test-data/mock_query.fasta
+      filetype: fasta
+    Diversified hits:
+      class: File
+      path: test-data/mock_plm_similar_proteins.tsv
+      filetype: tabular
+    Matched proteins:
+      class: File
+      path: test-data/mock_aligned_proteins.fasta
+      filetype: fasta
+    MMseqs2 alignments:
+      class: File
+      path: test-data/mock_aligned_proteins.mmseqs2
+      filetype: tabular
+    HMM profiles:
+      class: File
+      path: test-data/mock_pfam.hmm
+      filetype: hmm3
+  outputs:
+    Master discovery table:
+      asserts:
+        # header + SRR000001_10_1 twice (both queries) + ERR000004_3_4
+        - that: has_n_lines
+          n: 4
+        - that: has_line_matching
+          expression: "^SRR000001_10_1\\tQSEED1"
+        - that: has_line_matching
+          expression: "^ERR000004_3_4\\tQSEED1"
+    Candidate SRA accessions:
+      asserts:
+        - that: has_n_lines
+          n: 2
+        - that: has_line
+          line: SRR000001
+        - that: has_line
+          line: ERR000004
+    Candidate ORF identifiers:
+      asserts:
+        - that: has_n_lines
+          n: 2
+    Filtered proteins:
+      asserts:
+        - that: has_n_lines
+          n: 4
+    Representative proteins:
+      asserts:
+        # both retained proteins are ~55-60% identical, below the 0.9 cd-hit threshold
+        - that: has_n_lines
+          n: 4
+    Homolog alignment:
+      asserts:
+        - that: has_text
+          text: ">QSEED1"
+    Homolog phylogeny:
+      asserts:
+        - that: has_text
+          text: "QSEED1"
+    HMMER domain hits:
+      asserts:
+        - that: has_text
+          text: "# Program:"

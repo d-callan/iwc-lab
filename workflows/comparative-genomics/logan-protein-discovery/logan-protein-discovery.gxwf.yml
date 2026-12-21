@@ -1,0 +1,322 @@
+class: GalaxyWorkflow
+label: Logan Protein Discovery
+doc: |
+  End-to-end protein-centric discovery over the Logan planetary assemblies:
+  runs Logan Protein Search (protein language model embedding search with
+  MMseqs2 alignment) against a precomputed Logan protein database and
+  postprocesses the raw search outputs into a filtered, deduplicated candidate
+  protein set for hypothesis generation. See the companion workflow
+  "Logan Protein Discovery Postprocessing" for the postprocessing details; the
+  steps are inlined here so the workflow runs end to end in one invocation.
+
+  IMPORTANT: this workflow requires a Galaxy server hosting the Logan Protein
+  Search tool with its large precomputed database (currently usegalaxy.eu).
+  The database select values are managed by the tool and may change over time;
+  check the tool form for the current database choices. The workflow is NOT
+  continuously tested in CI because the database is a managed multi-terabyte
+  resource; the postprocessing steps are tested separately via the companion
+  workflow with synthetic fixtures.
+release: "0.1"
+license: MIT
+creator:
+  - class: Person
+    name: Danielle Callan
+tags:
+  - logan
+  - protein-search
+  - metagenomics
+  - comparative-genomics
+
+inputs:
+  Query proteins:
+    type: data
+    format: fasta
+    doc: Protein FASTA of seed sequence(s) to search, e.g. an enzyme or defense-system effector of interest. Also combined with cluster representatives for the phylogeny.
+    position:
+      left: 0
+      top: 0
+  Logan database:
+    type: text
+    default: 2026-12-nonhuman-db-flat
+    restrictOnConnections: true
+    doc: Logan protein database choice, must match a database offered by the Logan Protein Search tool on the target server (currently 2026-12-nonhuman-db-flat or 2026-12-human-db-flat).
+    position:
+      left: 0
+      top: 150
+  HMM profiles:
+    type: data
+    format: hmm3
+    doc: HMMER3 profile database (single or concatenated profiles) used to verify conserved domains on the filtered candidate proteins. The tool presses the profiles automatically.
+    position:
+      left: 0
+      top: 300
+  MMseqs2 filter program:
+    type: text
+    default: 'NR == 1 || ($1 != "query" && $3 >= 0.2 && $3 <= 0.95 && $4 >= 100 && $11 <= 1e-5)'
+    doc: |
+      awk program applied to the MMseqs2 alignment table. The default keeps the
+      header line (NR == 1) and rows with fraction identical 0.2 <= fident <= 0.95,
+      alignment length >= 100, and evalue <= 1e-5. Edit the numeric thresholds to
+      tune the search; keep the NR == 1 term so the header survives.
+      Column reference: $1 query (ORF), $2 target (seed), $3 fident, $4 alnlen,
+      $11 evalue, $12 bits. awk string literals need double quotes.
+    position:
+      left: 0
+      top: 450
+
+outputs:
+  Diversified hits:
+    outputSource: logan_search/diversified_hits
+    doc: Raw diversified hits table of Logan Protein Search.
+  All results:
+    outputSource: logan_search/all_results
+    doc: Raw gzipped FASTA of all embedding-search results of Logan Protein Search.
+  Master discovery table:
+    outputSource: join_hits/output
+    doc: Joined table of filtered hits. Columns 1-12 from the MMseqs2 alignment (query ORF id, target seed, fident, alnlen, mismatch, gapopen, qstart, qend, tstart, tend, evalue, bits) followed by sra_accession, contig_id, start, end, strand, partial, cosine_distance, aa_sequence parsed from the Prodigal hit headers.
+  Filtered proteins:
+    outputSource: subset_fasta/output
+    doc: Matched protein sequences whose ORFs passed the MMseqs2 filter and completeness parsing, in FASTA.
+  Representative proteins:
+    outputSource: cluster_reps/fasta_out
+    doc: CD-HIT cluster representative sequences of the filtered proteins.
+  Cluster report:
+    outputSource: cluster_reps/clusters_out
+    doc: CD-HIT .clstr cluster membership report.
+  Homolog alignment:
+    outputSource: mafft/outputAlignment
+    doc: MAFFT multiple sequence alignment of the query seed proteins plus the cluster representative proteins.
+  Homolog phylogeny:
+    outputSource: fasttree/output
+    doc: FastTree phylogeny (Newick) of the aligned seeds and cluster representatives.
+  HMMER domain hits:
+    outputSource: hmmscan/domtblout
+    doc: hmmscan per-domain hits of the filtered proteins against the provided HMM profiles.
+  HMMER Pfam table:
+    outputSource: hmmscan/pfamtblout
+    doc: hmmscan per-sequence/per-domain hits in Pfam format.
+  Candidate SRA accessions:
+    outputSource: master_accessions/outfile
+    doc: Deduplicated list of SRA run accessions carrying retained hits, ready for downstream nucleotide-level follow-up (e.g. kmindex, LexicMap, disassembler).
+  Candidate ORF identifiers:
+    outputSource: orf_ids/outfile
+    doc: Deduplicated list of retained ORF identifiers in the form <SRA accession>_<contig>_<orf index>.
+
+steps:
+  logan_search:
+    doc: Search the Logan protein embedding database with the seed proteins. MMseqs2 output format is fixed to "BLAST tabular, with column headers" (outfmt 4) because the postprocessing expects that table layout.
+    tool_id: toolshed.g2.bx.psu.edu/repos/bgruening/logan_protein_search_database/logan_protein_search_database/3.2.3+galaxy0
+    tool_shed_repository:
+      changeset_revision: c41bfa3238ec
+      name: logan_protein_search_database
+      owner: bgruening
+      tool_shed: toolshed.g2.bx.psu.edu
+    tool_version: "3.2.3+galaxy0"
+    in:
+      query_sequences: Query proteins
+      database: Logan database
+    state:
+      outfmt: "4"
+    position:
+      left: 300
+      top: 0
+
+  filter_mmseqs:
+    doc: Filter MMseqs2 alignment rows with the user-editable awk program.
+    tool_id: toolshed.g2.bx.psu.edu/repos/bgruening/text_processing/tp_awk_tool/9.12+galaxy0
+    tool_shed_repository:
+      changeset_revision: 54b63b99ef63
+      name: text_processing
+      owner: bgruening
+      tool_shed: toolshed.g2.bx.psu.edu
+    tool_version: "9.12+galaxy0"
+    in:
+      infile: logan_search/matches_mmseqs2
+      code: MMseqs2 filter program
+    position:
+      left: 620
+      top: 150
+
+  parse_plm:
+    doc: |
+      Parse Prodigal-derived hit headers of the diversified hits table. Splits
+      result_name on " # " into ORF id, start, end, strand, and attributes;
+      extracts the SRA accession (first underscore-delimited token) and contig id
+      (middle tokens) from the ORF id, reads the Prodigal partial= flag, and
+      keeps complete ORFs (partial=00) only. Emits a header row.
+    tool_id: toolshed.g2.bx.psu.edu/repos/bgruening/text_processing/tp_awk_tool/9.12+galaxy0
+    tool_shed_repository:
+      changeset_revision: 54b63b99ef63
+      name: text_processing
+      owner: bgruening
+      tool_shed: toolshed.g2.bx.psu.edu
+    tool_version: "9.12+galaxy0"
+    in:
+      infile: logan_search/diversified_hits
+    state:
+      code: 'BEGIN {print "orf_id", "sra_accession", "contig_id", "start", "end", "strand", "partial", "cosine_distance", "aa_sequence"} /^#/ {next} {n = split($2, P, " # "); m = split(P[1], u, "_"); acc = u[1]; cid = ""; for (i = 2; i < m; i++) cid = cid (i > 2 ? "_" : "") u[i]; a = P[5]; pi = index(a, "partial="); partial = pi ? substr(a, pi + 8, 2) : "00"; if (partial == "00") print P[1], acc, cid, P[2], P[3], P[4], partial, $4, $3}'
+    position:
+      left: 620
+      top: 0
+
+  join_hits:
+    doc: Inner join of filtered MMseqs2 alignment statistics (key column 1, query ORF id) with parsed Prodigal hit metadata (key column 1, orf_id). Both inputs carry header lines; rows present in only one input are dropped.
+    tool_id: toolshed.g2.bx.psu.edu/repos/bgruening/text_processing/tp_easyjoin_tool/9.12+galaxy0
+    tool_shed_repository:
+      changeset_revision: 54b63b99ef63
+      name: text_processing
+      owner: bgruening
+      tool_shed: toolshed.g2.bx.psu.edu
+    tool_version: "9.12+galaxy0"
+    in:
+      infile1: filter_mmseqs/outfile
+      infile2: parse_plm/outfile
+    state:
+      header: true
+    position:
+      left: 940
+      top: 100
+
+  master_accessions:
+    doc: Extract column 13 (sra_accession) of the master table, skip the header row, and deduplicate.
+    tool_id: toolshed.g2.bx.psu.edu/repos/bgruening/text_processing/tp_awk_tool/9.12+galaxy0
+    tool_shed_repository:
+      changeset_revision: 54b63b99ef63
+      name: text_processing
+      owner: bgruening
+      tool_shed: toolshed.g2.bx.psu.edu
+    tool_version: "9.12+galaxy0"
+    in:
+      infile: join_hits/output
+    state:
+      code: '$13 != "sra_accession" && !seen[$13]++ {print $13}'
+    position:
+      left: 1260
+      top: 250
+
+  orf_ids:
+    doc: Extract column 1 (ORF identifier) of the master table, skip the header row, and deduplicate.
+    tool_id: toolshed.g2.bx.psu.edu/repos/bgruening/text_processing/tp_awk_tool/9.12+galaxy0
+    tool_shed_repository:
+      changeset_revision: 54b63b99ef63
+      name: text_processing
+      owner: bgruening
+      tool_shed: toolshed.g2.bx.psu.edu
+    tool_version: "9.12+galaxy0"
+    in:
+      infile: join_hits/output
+    state:
+      code: '$1 != "query" && !seen[$1]++ {print $1}'
+    position:
+      left: 1260
+      top: 100
+
+  subset_fasta:
+    doc: Subset the matched proteins FASTA to the retained ORF identifiers (matching by sequence ID, the first whitespace-delimited token of each FASTA header).
+    tool_id: toolshed.g2.bx.psu.edu/repos/iuc/seqkit_grep/seqkit_grep/2.14.0+galaxy0
+    tool_shed_repository:
+      changeset_revision: e69d05d86d79
+      name: seqkit_grep
+      owner: iuc
+      tool_shed: toolshed.g2.bx.psu.edu
+    tool_version: "2.14.0+galaxy0"
+    in:
+      input: logan_search/matches_fasta
+      conditional_pattern|pattern_file: orf_ids/outfile
+    state:
+      conditional_pattern:
+        mode: file
+    position:
+      left: 1580
+      top: 100
+
+  cluster_reps:
+    doc: Cluster filtered proteins with CD-HIT at 90% global sequence identity (protein mode, word size 5) to collapse near-identical homologs before tree building.
+    tool_id: toolshed.g2.bx.psu.edu/repos/iuc/cd_hit/cd_hit/4.8.1+galaxy0
+    tool_shed_repository:
+      changeset_revision: 7807800a3d03
+      name: cd_hit
+      owner: iuc
+      tool_shed: toolshed.g2.bx.psu.edu
+    tool_version: "4.8.1+galaxy0"
+    in:
+      fasta_in: subset_fasta/output
+    state:
+      est:
+        est_select: ""
+        similarity: 0.9
+        wordsize: 5
+    position:
+      left: 1860
+      top: 100
+
+  combine_seeds_reps:
+    doc: Concatenate the query seed proteins with the cluster representatives so the phylogeny places novel Logan clades relative to the seeds.
+    tool_id: toolshed.g2.bx.psu.edu/repos/bgruening/text_processing/tp_cat/9.12+galaxy0
+    tool_shed_repository:
+      changeset_revision: 54b63b99ef63
+      name: text_processing
+      owner: bgruening
+      tool_shed: toolshed.g2.bx.psu.edu
+    tool_version: "9.12+galaxy0"
+    in:
+      inputs:
+        - Query proteins
+        - cluster_reps/fasta_out
+    position:
+      left: 2140
+      top: 100
+
+  mafft:
+    doc: Align seeds plus cluster representatives in amino acid mode.
+    tool_id: toolshed.g2.bx.psu.edu/repos/rnateam/mafft/rbc_mafft/7.526+galaxy4
+    tool_shed_repository:
+      changeset_revision: 915a96a29550
+      name: mafft
+      owner: rnateam
+      tool_shed: toolshed.g2.bx.psu.edu
+    tool_version: "7.526+galaxy4"
+    in:
+      input|batches_0|inputs: combine_seeds_reps/outfile
+    state:
+      datatype_selection:
+        datatype: --amino
+      flavour:
+        type: mafft --auto
+    position:
+      left: 2420
+      top: 100
+
+  fasttree:
+    doc: Build an approximate maximum-likelihood protein phylogeny (default JTT+CAT model) of the aligned seeds and cluster representatives.
+    tool_id: toolshed.g2.bx.psu.edu/repos/iuc/fasttree/fasttree/2.1.10+galaxy3
+    tool_shed_repository:
+      changeset_revision: e7dca6f804c1
+      name: fasttree
+      owner: iuc
+      tool_shed: toolshed.g2.bx.psu.edu
+    tool_version: "2.1.10+galaxy3"
+    in:
+      input_selector|input: mafft/outputAlignment
+    position:
+      left: 2700
+      top: 100
+
+  hmmscan:
+    doc: Scan the filtered proteins against the user-provided HMM profiles for conserved domain verification. Default output formats include the per-domain table and the Pfam-format table.
+    tool_id: toolshed.g2.bx.psu.edu/repos/iuc/hmmer_hmmscan/hmmer_hmmscan/3.4+galaxy0
+    tool_shed_repository:
+      changeset_revision: ec70edb4acd4
+      name: hmmer_hmmscan
+      owner: iuc
+      tool_shed: toolshed.g2.bx.psu.edu
+    tool_version: "3.4+galaxy0"
+    in:
+      seqfile: subset_fasta/output
+      input_hmm_conditional|hmmfile: HMM profiles
+    state:
+      input_hmm_conditional:
+        input_hmm_source: history
+    position:
+      left: 1860
+      top: 350

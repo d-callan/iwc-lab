@@ -32,9 +32,9 @@
         - that: has_n_lines
           n: 4
         - that: has_line_matching
-          expression: "^SRR000001_10_1\\tQSEED1"
+          expression: 'SRR000001_10_1\tQSEED1\t.*'
         - that: has_line_matching
-          expression: "^ERR000004_3_4\\tQSEED1"
+          expression: 'ERR000004_3_4\tQSEED1\t.*'
     Candidate SRA accessions:
       asserts:
         - that: has_n_lines
@@ -49,13 +49,15 @@
           n: 2
     Filtered proteins:
       asserts:
+        # 2 records x (1 header + 2 seq lines), sequences wrap at 60 chars
         - that: has_n_lines
-          n: 4
+          n: 6
     Representative proteins:
       asserts:
         # both retained proteins are ~55-60% identical, below the 0.9 cd-hit threshold
+        # 2 records x (1 header + 2 seq lines), sequences wrap at 60 chars
         - that: has_n_lines
-          n: 4
+          n: 6
     Homolog alignment:
       asserts:
         - that: has_text

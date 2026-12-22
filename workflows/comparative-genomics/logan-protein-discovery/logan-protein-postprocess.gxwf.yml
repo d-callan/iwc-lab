@@ -147,7 +147,7 @@ steps:
     in:
       infile: Diversified hits
     state:
-      code: 'BEGIN {print "orf_id", "sra_accession", "contig_id", "start", "end", "strand", "partial", "cosine_distance", "aa_sequence"} /^#/ {next} {n = split($2, P, " # "); m = split(P[1], u, "_"); acc = u[1]; cid = ""; for (i = 2; i < m; i++) cid = cid (i > 2 ? "_" : "") u[i]; a = P[5]; pi = index(a, "partial="); partial = pi ? substr(a, pi + 8, 2) : "00"; if (partial == "00") print P[1], acc, cid, P[2], P[3], P[4], partial, $4, $3}'
+      code: 'BEGIN {print "orf_id", "sra_accession", "contig_id", "start", "end", "strand", "partial", "cosine_distance", "aa_sequence"} /^#/ {next} {n = split($2, P, " # "); m = split(P[1], u, "_"); acc = u[1]; cid = ""; for (i = 2; i < m; i++) cid = cid (i > 2 ? "_" : "") u[i]; a = P[5]; pi = index(a, "partial="); partial = pi ? substr(a, pi + 8, 2) : "00"; if (partial == "00" && !seen[P[1]]++) print P[1], acc, cid, P[2], P[3], P[4], partial, $4, $3}'
     position:
       left: 300
       top: 150
@@ -165,7 +165,12 @@ steps:
       infile1: filter_mmseqs/outfile
       infile2: parse_plm/outfile
     state:
+      column1: 1
+      column2: 1
       header: true
+      jointype: " "
+      ignore_case: false
+      empty_string_filler: "0"
     position:
       left: 620
       top: 300
@@ -262,16 +267,23 @@ steps:
 
   mafft:
     doc: Align seeds plus cluster representatives in amino acid mode.
-    tool_id: toolshed.g2.bx.psu.edu/repos/rnateam/mafft/rbc_mafft/7.526+galaxy4
+    tool_id: toolshed.g2.bx.psu.edu/repos/rnateam/mafft/rbc_mafft/7.526+galaxy2
     tool_shed_repository:
-      changeset_revision: 915a96a29550
+      changeset_revision: 0a507f4bd19a
       name: mafft
       owner: rnateam
       tool_shed: toolshed.g2.bx.psu.edu
-    tool_version: "7.526+galaxy4"
+    tool_version: "7.526+galaxy2"
     in:
-      input|batches_0|inputs: combine_seeds_reps/outfile
+      input|batches_0|inputs: combine_seeds_reps/out_file1
     state:
+      input:
+        mapping: implicit
+        __current_case__: 0
+        batches:
+          - __index__: 0
+            inputs:
+              __class__: ConnectedValue
       datatype_selection:
         datatype: --amino
       flavour:

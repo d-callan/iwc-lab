@@ -1,0 +1,15 @@
+categories:
+  - Sequence Analysis
+description: Decide and fetch a canonical UniProtKB reference set for a seed protein using a generator/judge decision split
+long_description: |
+  Builds a reproducible UniProtKB reference FASTA defining the "already known"
+  novelty boundary for homolog-discovery studies. An optional LLM proposes
+  candidate UniProt queries, deterministic gates reject degenerate ones, and an
+  optional SystemOne decision-model judge picks the winner — or the tool refuses
+  rather than emit a bad reference set. A tabular decision report records every
+  candidate, gate outcome, and judge verdict as provenance.
+license: MIT
+name: uniprot_reference_builder
+owner: iwc
+remote_repository_url: https://github.com/galaxyproject/tools-iwc-lab/tree/main/tools/uniprot_reference_builder
+type: unrestricted

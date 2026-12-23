@@ -1,0 +1,15 @@
+name: tree_annotator
+owner: iwc
+description: Interactive HTML phylogeny annotated with reference-database novelty and Pfam domain architecture
+long_description: |
+  Renders a Newick phylogeny as a self-contained interactive HTML page with
+  selectable tip colouring (percent identity to a query seed, reference-database
+  novelty class, domain-architecture novelty) and hover annotations. Also emits
+  the augmented per-candidate annotation table with novelty classification.
+  Developed for the IWC Logan protein-discovery workflows.
+categories:
+  - Phylogenetics
+  - Graphics
+remote_repository_url: https://github.com/galaxyproject/tools-iwc-lab/tree/main/tools/tree_annotator
+homepage_url: https://github.com/galaxyproject/iwc-lab
+license: MIT

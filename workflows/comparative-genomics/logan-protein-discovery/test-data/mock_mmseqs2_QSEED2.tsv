@@ -1,0 +1,2 @@
+query	target	fident	alnlen	mismatch	gapopen	qstart	qend	tstart	tend	evalue	bits
+SRR000001_10_1	QSEED2	0.430	118	50	0	1	118	1	118	1.000E-28	145

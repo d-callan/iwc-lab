@@ -1,0 +1,4 @@
+orf_id	seed	fident	alnlen	evalue	bits	sra_accession	ref_acc	ref_pident
+ORF_A	QSEED1	0.85	250	1e-80	200	SRR001	sp|REF1|Known	99.5
+ORF_B	QSEED1	0.62	240	1e-70	180	SRR002	sp|REF2|Variant	75.0
+ORF_C	QSEED1	0.45	230	1e-60	160	SRR003	0	0

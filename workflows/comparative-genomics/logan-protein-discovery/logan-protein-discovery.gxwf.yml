@@ -3,11 +3,12 @@ label: Logan Protein Discovery
 doc: |
   End-to-end protein-centric discovery over the Logan planetary assemblies:
   runs Logan Protein Search (protein language model embedding search with
-  MMseqs2 alignment) against a precomputed Logan protein database and
-  postprocesses the raw search outputs into a filtered, deduplicated candidate
-  protein set for hypothesis generation. See the companion workflow
-  "Logan Protein Discovery Postprocessing" for the postprocessing details; the
-  steps are inlined here so the workflow runs end to end in one invocation.
+  MMseqs2 alignment) against a precomputed Logan protein database, one mapped
+  run per seed in the input collection, and postprocesses the raw search
+  outputs into filtered, deduplicated, novelty-annotated candidate protein
+  sets. See the companion workflow "Logan Protein Discovery Postprocessing"
+  for the postprocessing details; the steps are inlined here so the workflow
+  runs end to end in one invocation.
 
   IMPORTANT: this workflow requires a Galaxy server hosting the Logan Protein
   Search tool with its large precomputed database (currently usegalaxy.eu).
@@ -16,7 +17,7 @@ doc: |
   continuously tested in CI because the database is a managed multi-terabyte
   resource; the postprocessing steps are tested separately via the companion
   workflow with synthetic fixtures.
-release: "0.1"
+release: "0.2"
 license: MIT
 creator:
   - class: Person
@@ -29,9 +30,10 @@ tags:
 
 inputs:
   Query proteins:
-    type: data
+    type: data_collection
+    collection_type: list
     format: fasta
-    doc: Protein FASTA of seed sequence(s) to search, e.g. an enzyme or defense-system effector of interest. Also combined with cluster representatives for the phylogeny.
+    doc: List collection of seed protein FASTAs, exactly one sequence per element. The Logan Protein Search tool accepts a single query sequence per run; the workflow maps one search per collection element and keeps all downstream analysis per-seed.
     position:
       left: 0
       top: 0
@@ -39,17 +41,24 @@ inputs:
     type: text
     default: 2026-12-nonhuman-db-flat
     restrictOnConnections: true
-    doc: Logan protein database choice, must match a database offered by the Logan Protein Search tool on the target server (currently 2026-12-nonhuman-db-flat or 2026-12-human-db-flat).
+    doc: Logan protein database choice, must match a database offered by the Logan Protein Search tool on the target server.
     position:
       left: 0
       top: 150
   HMM profiles:
     type: data
     format: hmm3
-    doc: HMMER3 profile database (single or concatenated profiles) used to verify conserved domains on the filtered candidate proteins. The tool presses the profiles automatically.
+    doc: HMMER3 profile library (e.g. Pfam-A or a family-relevant subset; multiple concatenated profiles) used to annotate conserved domains on seeds and candidate representatives. A single library covering all seeds removes any need to pair per-seed profiles with collection elements.
     position:
       left: 0
       top: 300
+  Reference proteins:
+    type: data
+    format: fasta
+    doc: Reference protein FASTA (e.g. UniProtKB/Swiss-Prot or a family-relevant subset) used to classify candidates as already-known or novel. A DIAMOND database is built from it inside the workflow.
+    position:
+      left: 0
+      top: 450
   MMseqs2 filter program:
     type: text
     default: 'NR == 1 || ($1 != "query" && $3 >= 0.2 && $3 <= 0.95 && $4 >= 100 && $11 <= 1e-5)'
@@ -62,18 +71,18 @@ inputs:
       $11 evalue, $12 bits. awk string literals need double quotes.
     position:
       left: 0
-      top: 450
+      top: 600
 
 outputs:
   Diversified hits:
     outputSource: logan_search/diversified_hits
-    doc: Raw diversified hits table of Logan Protein Search.
+    doc: Raw diversified hits table of Logan Protein Search, one collection element per seed.
   All results:
     outputSource: logan_search/all_results
-    doc: Raw gzipped FASTA of all embedding-search results of Logan Protein Search.
+    doc: Raw gzipped FASTA of all embedding-search results of Logan Protein Search, one collection element per seed.
   Master discovery table:
     outputSource: join_hits/output
-    doc: Joined table of filtered hits. Columns 1-12 from the MMseqs2 alignment (query ORF id, target seed, fident, alnlen, mismatch, gapopen, qstart, qend, tstart, tend, evalue, bits) followed by sra_accession, contig_id, start, end, strand, partial, cosine_distance, aa_sequence parsed from the Prodigal hit headers.
+    doc: Joined table of filtered hits, one collection element per seed. Columns 1-12 from the MMseqs2 alignment (query ORF id, target seed, fident, alnlen, mismatch, gapopen, qstart, qend, tstart, tend, evalue, bits) followed by sra_accession, contig_id, start, end, strand, partial, cosine_distance, aa_sequence parsed from the Prodigal hit headers.
   Filtered proteins:
     outputSource: subset_fasta/output
     doc: Matched protein sequences whose ORFs passed the MMseqs2 filter and completeness parsing, in FASTA.
@@ -85,16 +94,25 @@ outputs:
     doc: CD-HIT .clstr cluster membership report.
   Homolog alignment:
     outputSource: mafft/outputAlignment
-    doc: MAFFT multiple sequence alignment of the query seed proteins plus the cluster representative proteins.
+    doc: MAFFT multiple sequence alignment of the query seed plus the cluster representative proteins, per seed.
   Homolog phylogeny:
     outputSource: fasttree/output
-    doc: FastTree phylogeny (Newick) of the aligned seeds and cluster representatives.
+    doc: FastTree phylogeny (Newick) of the aligned seed and cluster representatives, per seed.
   HMMER domain hits:
     outputSource: hmmscan/domtblout
-    doc: hmmscan per-domain hits of the filtered proteins against the provided HMM profiles.
+    doc: hmmscan per-domain hits of the seed plus representative proteins against the HMM profile library.
   HMMER Pfam table:
     outputSource: hmmscan/pfamtblout
     doc: hmmscan per-sequence/per-domain hits in Pfam format.
+  Reference search results:
+    outputSource: reference_search/blast_tabular
+    doc: DIAMOND tabular results of cluster representatives against the reference protein database (best hit per representative).
+  Annotated candidate table:
+    outputSource: annotate_tree/table_out
+    doc: Per-candidate table augmented with Pfam domain list, novel-domain flags, best reference hit, and novelty classification. This is the primary hypothesis-generation output.
+  Interactive annotated tree:
+    outputSource: annotate_tree/html_out
+    doc: Self-contained interactive HTML rendering of the per-seed phylogeny. Tip colour is switchable between identity to seed, reference novelty class, and domain novelty; hovering a tip shows the full annotation.
   Candidate SRA accessions:
     outputSource: master_accessions/outfile
     doc: Deduplicated list of SRA run accessions carrying retained hits, ready for downstream nucleotide-level follow-up (e.g. kmindex, LexicMap, disassembler).
@@ -104,7 +122,7 @@ outputs:
 
 steps:
   logan_search:
-    doc: Search the Logan protein embedding database with the seed proteins. MMseqs2 output format is fixed to "BLAST tabular, with column headers" (outfmt 4) because the postprocessing expects that table layout.
+    doc: Search the Logan protein embedding database with the seed proteins, one mapped run per collection element. MMseqs2 output format is fixed to "BLAST tabular, with column headers" (outfmt 4) because the postprocessing expects that table layout.
     tool_id: toolshed.g2.bx.psu.edu/repos/bgruening/logan_protein_search_database/logan_protein_search_database/3.2.3+galaxy0
     tool_shed_repository:
       changeset_revision: c41bfa3238ec
@@ -134,8 +152,8 @@ steps:
       infile: logan_search/matches_mmseqs2
       code: MMseqs2 filter program
     position:
-      left: 620
-      top: 150
+      left: 300
+      top: 450
 
   parse_plm:
     doc: |
@@ -156,8 +174,8 @@ steps:
     state:
       code: 'BEGIN {print "orf_id", "sra_accession", "contig_id", "start", "end", "strand", "partial", "cosine_distance", "aa_sequence"} /^#/ {next} {n = split($2, P, " # "); m = split(P[1], u, "_"); acc = u[1]; cid = ""; for (i = 2; i < m; i++) cid = cid (i > 2 ? "_" : "") u[i]; a = P[5]; pi = index(a, "partial="); partial = pi ? substr(a, pi + 8, 2) : "00"; if (partial == "00" && !seen[P[1]]++) print P[1], acc, cid, P[2], P[3], P[4], partial, $4, $3}'
     position:
-      left: 620
-      top: 0
+      left: 300
+      top: 150
 
   join_hits:
     doc: Inner join of filtered MMseqs2 alignment statistics (key column 1, query ORF id) with parsed Prodigal hit metadata (key column 1, orf_id). Both inputs carry header lines; rows present in only one input are dropped.
@@ -179,8 +197,8 @@ steps:
       ignore_case: false
       empty_string_filler: "0"
     position:
-      left: 940
-      top: 100
+      left: 620
+      top: 300
 
   master_accessions:
     doc: Extract column 13 (sra_accession) of the master table, skip the header row, and deduplicate.
@@ -196,8 +214,8 @@ steps:
     state:
       code: '$13 != "sra_accession" && !seen[$13]++ {print $13}'
     position:
-      left: 1260
-      top: 250
+      left: 940
+      top: 480
 
   orf_ids:
     doc: Extract column 1 (ORF identifier) of the master table, skip the header row, and deduplicate.
@@ -213,8 +231,29 @@ steps:
     state:
       code: '$1 != "query" && !seen[$1]++ {print $1}'
     position:
-      left: 1260
-      top: 100
+      left: 940
+      top: 300
+
+  core_stats:
+    doc: |
+      Extract the annotation-relevant columns of the master table: ORF id,
+      target seed, fraction identical, alignment length, e-value, bit score,
+      and SRA accession. Emits a header row matching the tree annotator's
+      expected annotation columns minus the reference-hit columns.
+    tool_id: toolshed.g2.bx.psu.edu/repos/bgruening/text_processing/tp_awk_tool/9.12+galaxy0
+    tool_shed_repository:
+      changeset_revision: 54b63b99ef63
+      name: text_processing
+      owner: bgruening
+      tool_shed: toolshed.g2.bx.psu.edu
+    tool_version: "9.12+galaxy0"
+    in:
+      infile: join_hits/output
+    state:
+      code: 'BEGIN {print "orf_id", "seed", "fident", "alnlen", "evalue", "bits", "sra_accession"} NR > 1 {print $1, $2, $3, $4, $11, $12, $13}'
+    position:
+      left: 940
+      top: 120
 
   subset_fasta:
     doc: Subset the matched proteins FASTA to the retained ORF identifiers (matching by sequence ID, the first whitespace-delimited token of each FASTA header).
@@ -232,8 +271,8 @@ steps:
       conditional_pattern:
         mode: file
     position:
-      left: 1580
-      top: 100
+      left: 1260
+      top: 300
 
   cluster_reps:
     doc: Cluster filtered proteins with CD-HIT at 90% global sequence identity (protein mode, word size 5) to collapse near-identical homologs before tree building.
@@ -252,12 +291,64 @@ steps:
         similarity: 0.9
         wordsize: 5
     position:
-      left: 1860
-      top: 100
+      left: 1540
+      top: 300
 
-  combine_seeds_reps:
-    doc: Concatenate the query seed proteins with the cluster representatives so the phylogeny places novel Logan clades relative to the seeds.
-    tool_id: toolshed.g2.bx.psu.edu/repos/bgruening/text_processing/tp_cat/9.12+galaxy0
+  reference_db:
+    doc: Build a DIAMOND database from the reference protein FASTA. Runs once for the whole workflow (the reference is seed-independent).
+    tool_id: toolshed.g2.bx.psu.edu/repos/bgruening/diamond/bg_diamond_makedb/2.2.8+galaxy0
+    tool_shed_repository:
+      changeset_revision: ad7226fac56d
+      name: diamond
+      owner: bgruening
+      tool_shed: toolshed.g2.bx.psu.edu
+    tool_version: "2.2.8+galaxy0"
+    in:
+      infile: Reference proteins
+    state:
+      tax_cond:
+        tax_select: "no"
+    position:
+      left: 300
+      top: 750
+
+  reference_search:
+    doc: Search cluster representatives against the reference protein database, keeping the single best hit per representative (--max-target-seqs 1). Representatives with no hit are absent from the output, which the downstream left join converts to the no-reference-hit class.
+    tool_id: toolshed.g2.bx.psu.edu/repos/bgruening/diamond/bg_diamond/2.2.8+galaxy0
+    tool_shed_repository:
+      changeset_revision: ad7226fac56d
+      name: diamond
+      owner: bgruening
+      tool_shed: toolshed.g2.bx.psu.edu
+    tool_version: "2.2.8+galaxy0"
+    in:
+      query: cluster_reps/fasta_out
+      ref_db_source|reference_database: reference_db/outfile
+    state:
+      method_cond:
+        method_select: blastp
+      ref_db_source:
+        db_source: history
+      output_section:
+        output:
+          outfmt: "6"
+          fields:
+            - qseqid
+            - sseqid
+            - pident
+            - length
+            - evalue
+            - bitscore
+      hit_filter:
+        hit_filter_select: max
+        max_target_seqs: 1
+    position:
+      left: 1540
+      top: 600
+
+  ref_best:
+    doc: Extract ORF id, reference accession, and percent identity from the DIAMOND best-hit table; drop any comment or header lines.
+    tool_id: toolshed.g2.bx.psu.edu/repos/bgruening/text_processing/tp_awk_tool/9.12+galaxy0
     tool_shed_repository:
       changeset_revision: 54b63b99ef63
       name: text_processing
@@ -265,15 +356,92 @@ steps:
       tool_shed: toolshed.g2.bx.psu.edu
     tool_version: "9.12+galaxy0"
     in:
-      inputs:
-        - Query proteins
-        - cluster_reps/fasta_out
+      infile: reference_search/blast_tabular
+    state:
+      code: 'BEGIN {print "orf_id", "ref_acc", "ref_pident"} !/^#/ && $1 != "qseqid" && NF >= 3 {print $1, $2, $3}'
     position:
-      left: 2140
-      top: 100
+      left: 1820
+      top: 600
+
+  join_reference:
+    doc: Left join of the core annotation with the reference best-hit table on ORF id. Candidates without a reference hit are kept with filler 0 values, which the annotator interprets as no-reference-hit.
+    tool_id: toolshed.g2.bx.psu.edu/repos/bgruening/text_processing/tp_easyjoin_tool/9.12+galaxy0
+    tool_shed_repository:
+      changeset_revision: 54b63b99ef63
+      name: text_processing
+      owner: bgruening
+      tool_shed: toolshed.g2.bx.psu.edu
+    tool_version: "9.12+galaxy0"
+    in:
+      infile1: core_stats/outfile
+      infile2: ref_best/outfile
+    state:
+      column1: 1
+      column2: 1
+      header: true
+      jointype: "-a 1"
+      ignore_case: false
+      empty_string_filler: "0"
+    position:
+      left: 2100
+      top: 450
+
+  combine_seeds_reps:
+    doc: |
+      Concatenate the query seed protein with the cluster representatives so the
+      phylogeny places novel Logan clades relative to the seed. Uses the
+      built-in cat1 tool, whose two inputs are separate single-data parameters
+      (input1, and input2 inside the queries repeat): multi-input data
+      parameters REDUCE list collections into one merged file (mixing seeds),
+      while two separate single inputs zip-map same-length collections element
+      by element, keeping each seed paired with its own representatives.
+    tool_id: cat1
+    tool_version: "1.0.0"
+    in:
+      input1: Query proteins
+      queries_0|input2: cluster_reps/fasta_out
+    position:
+      left: 1820
+      top: 300
+
+  hmmscan:
+    doc: Scan seeds plus cluster representatives against the HMM profile library. Seeds are included so the annotator can compare each candidate's domain complement against the seed's own domains.
+    tool_id: toolshed.g2.bx.psu.edu/repos/iuc/hmmer_hmmscan/hmmer_hmmscan/3.4+galaxy0
+    tool_shed_repository:
+      changeset_revision: ec70edb4acd4
+      name: hmmer_hmmscan
+      owner: iuc
+      tool_shed: toolshed.g2.bx.psu.edu
+    tool_version: "3.4+galaxy0"
+    in:
+      seqfile: combine_seeds_reps/out_file1
+      input_hmm_conditional|hmmfile: HMM profiles
+    state:
+      input_hmm_conditional:
+        input_hmm_source: history
+    position:
+      left: 2100
+      top: 750
+
+  domain_table:
+    doc: Reduce the hmmscan per-domain table to a long-form two-column table of sequence id and domain name (unique pairs). Column 4 of domtblout is the query sequence id; column 1 is the profile name.
+    tool_id: toolshed.g2.bx.psu.edu/repos/bgruening/text_processing/tp_awk_tool/9.12+galaxy0
+    tool_shed_repository:
+      changeset_revision: 54b63b99ef63
+      name: text_processing
+      owner: bgruening
+      tool_shed: toolshed.g2.bx.psu.edu
+    tool_version: "9.12+galaxy0"
+    in:
+      infile: hmmscan/domtblout
+    state:
+      code: '!/^#/ && split($0, a, /[ \t]+/) >= 4 && !seen[a[4] SUBSEP a[1]]++ {print a[4], a[1]}'
+    position:
+      left: 2380
+      top: 750
 
   mafft:
-    doc: Align seeds plus cluster representatives in amino acid mode.
+    doc: Align seed plus cluster representatives in amino acid mode.
     tool_id: toolshed.g2.bx.psu.edu/repos/rnateam/mafft/rbc_mafft/7.526+galaxy2
     tool_shed_repository:
       changeset_revision: 0a507f4bd19a
@@ -296,11 +464,11 @@ steps:
       flavour:
         type: mafft --auto
     position:
-      left: 2420
-      top: 100
+      left: 2100
+      top: 300
 
   fasttree:
-    doc: Build an approximate maximum-likelihood protein phylogeny (default JTT+CAT model) of the aligned seeds and cluster representatives.
+    doc: Build an approximate maximum-likelihood protein phylogeny (default JTT+CAT model) of the aligned seed and cluster representatives.
     tool_id: toolshed.g2.bx.psu.edu/repos/iuc/fasttree/fasttree/2.1.10+galaxy3
     tool_shed_repository:
       changeset_revision: e7dca6f804c1
@@ -311,24 +479,27 @@ steps:
     in:
       input_selector|input: mafft/outputAlignment
     position:
-      left: 2700
-      top: 100
+      left: 2380
+      top: 300
 
-  hmmscan:
-    doc: Scan the filtered proteins against the user-provided HMM profiles for conserved domain verification. Default output formats include the per-domain table and the Pfam-format table.
-    tool_id: toolshed.g2.bx.psu.edu/repos/iuc/hmmer_hmmscan/hmmer_hmmscan/3.4+galaxy0
-    tool_shed_repository:
-      changeset_revision: ec70edb4acd4
-      name: hmmer_hmmscan
-      owner: iuc
-      tool_shed: toolshed.g2.bx.psu.edu
-    tool_version: "3.4+galaxy0"
+  annotate_tree:
+    doc: |
+      Render the per-seed phylogeny as an interactive HTML page and augment the
+      candidate annotation with domain and novelty classification. Novelty is a
+      database-membership statement: whether anything similar to the candidate
+      already exists in the reference protein set, and at what identity. Domain
+      novelty flags candidates carrying Pfam domains absent from the seed.
+      NOTE: this tool is not yet published to the ToolShed; see
+      tools/tree_annotator/ in the workflow repository.
+    tool_id: tree_annotator
+    tool_version: "0.1.0"
     in:
-      seqfile: subset_fasta/output
-      input_hmm_conditional|hmmfile: HMM profiles
+      tree: fasttree/output
+      annotation: join_reference/output
+      domains: domain_table/outfile
     state:
-      input_hmm_conditional:
-        input_hmm_source: history
+      known_threshold: 98.0
+      variant_threshold: 60.0
     position:
-      left: 1860
-      top: 350
+      left: 2660
+      top: 450

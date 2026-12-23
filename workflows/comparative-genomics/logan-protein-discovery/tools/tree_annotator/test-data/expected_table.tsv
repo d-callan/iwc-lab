@@ -1,0 +1,4 @@
+seq_id	seed	fident_to_seed	alnlen	evalue	bits	sra_accession	ref_acc	ref_pident	novelty_class	domains	n_domains	novel_domains	domain_novel
+ORF_A	QSEED1	0.850	250	1e-80	200	SRR001	sp|REF1|Known	99.5	in-reference	PF0001	1	none	no
+ORF_B	QSEED1	0.620	240	1e-70	180	SRR002	sp|REF2|Variant	75.0	known-family-variant	PF0001	1	none	no
+ORF_C	QSEED1	0.450	230	1e-60	160	SRR003	none	0.0	no-reference-hit	PF0002	1	PF0002	yes

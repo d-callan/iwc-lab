@@ -1,0 +1,65 @@
+<tool id="tree_annotator" name="Annotate phylogenetic tree" version="0.1.0" profile="21.09" license="MIT">
+    <description>as an interactive HTML page with novelty and domain annotations</description>
+    <requirements>
+        <requirement type="package" version="3.9">python</requirement>
+    </requirements>
+    <command detect_errors="exit_code"><![CDATA[
+python '$__tool_directory__/tree_annotator.py'
+    --tree '$tree'
+    --annotation '$annotation'
+    --domains '$domains'
+    --html-out '$html_out'
+    --table-out '$table_out'
+    --known-threshold $known_threshold
+    --variant-threshold $variant_threshold
+    --title '$title'
+    ]]></command>
+    <inputs>
+        <param name="tree" type="data" format="newick,txt,nhx" label="Phylogenetic tree (Newick)"/>
+        <param name="annotation" type="data" format="tabular,tsv" label="Annotation table"
+               help="TSV with columns: orf_id, seed, fident, alnlen, evalue, bits, sra_accession, ref_acc, ref_pident"/>
+        <param name="domains" type="data" format="tabular,tsv" label="Domain assignments"
+               help="Long-form TSV: sequence id, domain name. May be empty."/>
+        <param name="known_threshold" type="float" value="98.0" min="0" max="100"
+               label="Identity threshold for 'already known'" help="Best reference hits at or above this percent identity classify the candidate as already present in the reference database"/>
+        <param name="variant_threshold" type="float" value="60.0" min="0" max="100"
+               label="Identity threshold for 'known family variant'" help="Best reference hits between this and the known threshold classify the candidate as a novel variant of a known protein"/>
+        <param name="title" type="text" value="Logan protein discovery tree" label="Plot title"/>
+    </inputs>
+    <outputs>
+        <data name="html_out" format="html" label="${tool.name} on ${on_string}: interactive tree"/>
+        <data name="table_out" format="tabular" label="${tool.name} on ${on_string}: annotated candidates"/>
+    </outputs>
+    <tests>
+        <test expect_num_outputs="2">
+            <param name="tree" value="tree.nwk"/>
+            <param name="annotation" value="annotation.tsv"/>
+            <param name="domains" value="domains.tsv"/>
+            <output name="table_out" file="expected_table.tsv"/>
+            <output name="html_out">
+                <assert_contents>
+                    <has_text text="&lt;html"/>
+                    <has_text text="in-reference"/>
+                </assert_contents>
+            </output>
+        </test>
+    </tests>
+    <help><![CDATA[
+Renders a Newick phylogeny as a self-contained interactive HTML page. Tip
+colour can be switched between identity to the query seed, reference-database
+novelty class, and domain-architecture novelty. Hovering a tip shows the full
+annotation (alignment statistics, SRA accession, best reference hit, Pfam
+domains, novel domains).
+
+The tool also emits the augmented annotation table with novelty
+classification columns, so the classification logic lives in one reviewed
+place rather than in a chain of workflow text-processing steps.
+
+Novelty classes:
+
+* **in-reference**: best reference hit >= known threshold (default 98%)
+* **known-family-variant**: between variant (60%) and known threshold
+* **distant-reference-match**: below variant threshold
+* **no-reference-hit**: no reference hit at all
+    ]]></help>
+</tool>

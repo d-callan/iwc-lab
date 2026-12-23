@@ -1,0 +1,100 @@
+<tool id="uniprot_reference_builder" name="UniProt reference builder" version="0.1.0" profile="22.05">
+    <description>decide and fetch a canonical UniProtKB reference set for a seed protein</description>
+    <requirements>
+        <requirement type="package" version="3.10">python</requirement>
+        <!-- Credentials follow the same generator/judge pattern as the BioNym
+             tools: secrets/variables are injected as environment variables and
+             are never written into the command line or history datasets.
+             All optional — without them the tool runs in gates-only mode. -->
+        <credentials name="typesafe_jev" version="1.0" optional="true" label="JEV judge (TypeSafe systemone)"
+                     description="Decision-model judge used to score candidate UniProt queries against sampled evidence. Without it, surviving candidates are unjudged.">
+            <variable name="base_url" inject_as_env="JEV_BASE_URL" optional="true"
+                      label="Judge base URL" description="Alternate /v1/systemone endpoint. Leave empty for TypeSafe."/>
+            <variable name="model" inject_as_env="JEV_MODEL" optional="true"
+                      label="Judge model" description="Judge model string. Leave empty for endpoint default (jev-latest)."/>
+            <secret name="api_key" inject_as_env="TYPESAFE_API_KEY" optional="false"
+                    label="TypeSafe API key" description="Your TypeSafe/JEV API key"/>
+        </credentials>
+        <credentials name="llm" version="1.0" optional="true" label="LLM generator endpoint (OpenAI-compatible)"
+                     description="LLM used only to PROPOSE candidate UniProt queries; it never decides. Without it, candidates are built deterministically from seed-header hints.">
+            <variable name="base_url" inject_as_env="LLM_BASE_URL" optional="false"
+                      label="LLM base URL" description="Endpoint base URL, e.g. https://api.openai.com/v1 or a LiteLLM proxy /v1"/>
+            <variable name="model" inject_as_env="LLM_MODEL" optional="false"
+                      label="LLM model" description="Model string for your endpoint"/>
+            <secret name="api_key" inject_as_env="LLM_API_KEY" optional="false"
+                    label="LLM API key" description="API key for the OpenAI-compatible endpoint"/>
+        </credentials>
+    </requirements>
+    <command detect_errors="exit_code"><![CDATA[
+python3 '$__tool_directory__/uniprot_reference_builder.py'
+    --seed '$seed'
+    --fasta-out '$reference_fasta'
+    --report-out '$report'
+    ]]></command>
+    <inputs>
+        <param name="seed" type="data" format="fasta" label="Seed protein"
+               help="Single seed protein in fasta format. Family hints are read from a UniProt-style header (accession, protein name, gene)."/>
+    </inputs>
+    <outputs>
+        <data name="reference_fasta" format="fasta" label="UniProt reference set for ${seed.element_identifier}"/>
+        <data name="report" format="tabular" label="Query decision report for ${seed.element_identifier}"/>
+    </outputs>
+    <tests>
+        <!-- Live test: exercises gates-only mode against UniProtKB. Requires
+             network access; exact counts are not asserted because the
+             database grows over time. -->
+        <test expect_num_outputs="2">
+            <param name="seed" value="cas12a_seed.fasta"/>
+            <output name="reference_fasta">
+                <assert_contents>
+                    <has_line_matching expression="^&gt;(sp|tr)\|.*"/>
+                </assert_contents>
+            </output>
+            <output name="report">
+                <assert_contents>
+                    <has_text text="gates-only"/>
+                    <has_text text="True"/>
+                </assert_contents>
+            </output>
+        </test>
+    </tests>
+    <help><![CDATA[
+**What it does**
+
+Builds a canonical, reproducible UniProtKB reference FASTA for one seed
+protein — the set of "already known" proteins against which the novelty of
+discovered homologs is judged.
+
+The tool uses a generator/judge decision split:
+
+* a generator LLM (optional, bring-your-own credentials) *proposes*
+  candidate UniProt queries of varying breadth. It never decides anything.
+* deterministic gates (no model) reject degenerate candidates: empty
+  result sets, oversized sets (>10,000 entries), or sets that do not
+  include the seed's own UniProt entry.
+* a decision model (SystemOne ``jev`` dialect, optional) *judges* the
+  surviving candidates against sampled evidence and picks the winner,
+  or refuses all of them.
+
+Without credentials the tool runs in **gates-only mode**: candidates are
+built from seed-header hints, gates still apply, and the report records
+that no judge was involved.
+
+**Refusal**: if every candidate fails the gates or the judge rejects all
+of them, the tool fails rather than emitting a bad reference set. A wrong
+novelty boundary is worse than no answer.
+
+**Outputs**
+
+* *Reference set* — the winning query's UniProtKB fasta.
+* *Decision report* — every candidate query with its entry count, gate
+  outcomes, judge verdicts, and which one won. This is the citable
+  provenance for the novelty boundary.
+
+**Credentials** are user-supplied per run, injected as environment
+variables, and never stored in history datasets.
+    ]]></help>
+    <citations>
+        <citation type="doi">10.1093/nar/gkae1100</citation>
+    </citations>
+</tool>

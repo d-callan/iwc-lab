@@ -1,72 +1,170 @@
 - doc: >
-    Filter, join, cluster, align, and domain-scan synthetic Logan Protein Search
-    outputs with two seed queries. Fixtures exercise every filter - a partial ORF
-    dropped at header parsing, a low-identity hit dropped by the MMseqs2 filter,
-    an mmseqs2-only row dropped by the inner join, and duplicate rows from both
-    queries hitting the same ORF.
+    Filter, join, cluster, align, domain-scan, and reference-annotate synthetic
+    Logan Protein Search outputs from two seeds supplied as list collections.
+    Fixtures exercise every filter - a partial ORF dropped at header parsing, a
+    low-identity hit dropped by the MMseqs2 filter, an mmseqs2-only row dropped
+    by the inner join - plus the novelty annotation: one candidate has an exact
+    reference copy (in-reference) and one has no reference hit at all. Element
+    identifiers are uniform across the input collections so zip-mapped steps
+    propagate predictable identifiers to the output collections.
   job:
     Query proteins:
-      class: File
-      path: test-data/mock_query.fasta
-      filetype: fasta
+      class: Collection
+      collection_type: list
+      elements:
+        - identifier: seed1
+          class: File
+          path: test-data/mock_query_QSEED1.fasta
+          filetype: fasta
+        - identifier: seed2
+          class: File
+          path: test-data/mock_query_QSEED2.fasta
+          filetype: fasta
     Diversified hits:
-      class: File
-      path: test-data/mock_plm_similar_proteins.tsv
-      filetype: tabular
+      class: Collection
+      collection_type: list
+      elements:
+        - identifier: seed1
+          class: File
+          path: test-data/mock_plm_QSEED1.tsv
+          filetype: tabular
+        - identifier: seed2
+          class: File
+          path: test-data/mock_plm_QSEED2.tsv
+          filetype: tabular
     Matched proteins:
-      class: File
-      path: test-data/mock_aligned_proteins.fasta
-      filetype: fasta
+      class: Collection
+      collection_type: list
+      elements:
+        - identifier: seed1
+          class: File
+          path: test-data/mock_aligned_proteins.fasta
+          filetype: fasta
+        - identifier: seed2
+          class: File
+          path: test-data/mock_aligned_proteins.fasta
+          filetype: fasta
     MMseqs2 alignments:
-      class: File
-      path: test-data/mock_aligned_proteins.mmseqs2
-      filetype: tabular
+      class: Collection
+      collection_type: list
+      elements:
+        - identifier: seed1
+          class: File
+          path: test-data/mock_mmseqs2_QSEED1.tsv
+          filetype: tabular
+        - identifier: seed2
+          class: File
+          path: test-data/mock_mmseqs2_QSEED2.tsv
+          filetype: tabular
     HMM profiles:
       class: File
       path: test-data/mock_pfam.hmm
       filetype: hmm3
+    Reference proteins:
+      class: File
+      path: test-data/mock_reference_proteins.fasta
+      filetype: fasta
   outputs:
     Master discovery table:
-      asserts:
-        # header + SRR000001_10_1 twice (both queries) + ERR000004_3_4
-        - that: has_n_lines
-          n: 4
-        - that: has_line_matching
-          expression: 'SRR000001_10_1\tQSEED1\t.*'
-        - that: has_line_matching
-          expression: 'ERR000004_3_4\tQSEED1\t.*'
+      class: Collection
+      element_tests:
+        seed1:
+          asserts:
+            # header + SRR000001_10_1 + ERR000004_3_4
+            - that: has_n_lines
+              n: 3
+            - that: has_line_matching
+              expression: 'SRR000001_10_1\tQSEED1\t.*'
+            - that: has_line_matching
+              expression: 'ERR000004_3_4\tQSEED1\t.*'
+        seed2:
+          asserts:
+            # header + the single retained seed2 candidate
+            - that: has_n_lines
+              n: 2
+    Reference search results:
+      class: Collection
+      element_tests:
+        seed1:
+          asserts:
+            # the exact-copy reference guarantees a 100% identity hit
+            - that: has_line_matching
+              expression: 'SRR000001_10_1\tsp\|REFPET1\|.*\t100\t.*'
     Candidate SRA accessions:
-      asserts:
-        - that: has_n_lines
-          n: 2
-        - that: has_line
-          line: SRR000001
-        - that: has_line
-          line: ERR000004
+      class: Collection
+      element_tests:
+        seed1:
+          asserts:
+            - that: has_n_lines
+              n: 2
+            - that: has_line
+              line: SRR000001
+            - that: has_line
+              line: ERR000004
     Candidate ORF identifiers:
-      asserts:
-        - that: has_n_lines
-          n: 2
+      class: Collection
+      element_tests:
+        seed1:
+          asserts:
+            - that: has_n_lines
+              n: 2
     Filtered proteins:
-      asserts:
-        # 2 records x (1 header + 2 seq lines), sequences wrap at 60 chars
-        - that: has_n_lines
-          n: 6
+      class: Collection
+      element_tests:
+        seed1:
+          asserts:
+            # 2 records x (1 header + 2 seq lines), sequences wrap at 60 chars
+            - that: has_n_lines
+              n: 6
     Representative proteins:
-      asserts:
-        # both retained proteins are ~55-60% identical, below the 0.9 cd-hit threshold
-        # 2 records x (1 header + 2 seq lines), sequences wrap at 60 chars
-        - that: has_n_lines
-          n: 6
+      class: Collection
+      element_tests:
+        seed1:
+          asserts:
+            # both retained proteins are ~55-60% identical, below the 0.9 cd-hit threshold
+            - that: has_n_lines
+              n: 6
     Homolog alignment:
-      asserts:
-        - that: has_text
-          text: ">QSEED1"
+      class: Collection
+      element_tests:
+        seed1:
+          asserts:
+            - that: has_text
+              text: ">QSEED1"
+        seed2:
+          asserts:
+            - that: has_text
+              text: ">QSEED2"
     Homolog phylogeny:
-      asserts:
-        - that: has_text
-          text: "QSEED1"
+      class: Collection
+      element_tests:
+        seed1:
+          asserts:
+            - that: has_text
+              text: "QSEED1"
+        seed2:
+          asserts:
+            - that: has_text
+              text: "QSEED2"
     HMMER domain hits:
-      asserts:
-        - that: has_text
-          text: "# Program:"
+      class: Collection
+      element_tests:
+        seed1:
+          asserts:
+            - that: has_text
+              text: "# Program:"
+    Annotated candidate table:
+      class: Collection
+      element_tests:
+        seed1:
+          asserts:
+            # exact-copy reference candidate must classify as in-reference
+            - that: has_text
+              text: "in-reference"
+    Interactive annotated tree:
+      class: Collection
+      element_tests:
+        seed1:
+          asserts:
+            - that: has_text
+              text: "<html"
